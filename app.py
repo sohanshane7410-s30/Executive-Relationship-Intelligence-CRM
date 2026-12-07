@@ -1,4 +1,18 @@
+import streamlit as st
+import pandas as pd
+import plotly.express as px
+import sqlite3
 
+from database import get_connection, initialize_database
+
+st.set_page_config(
+    page_title="Executive Relationship Intelligence CRM",
+    page_icon="🎯",
+    layout="wide",
+    initial_sidebar_state="expanded"
+)
+
+# Your cyberpunk CSS starts AFTER this point
 # ============================================================
 # FUTURISTIC CYBERPUNK DESIGN SYSTEM
 # ============================================================
