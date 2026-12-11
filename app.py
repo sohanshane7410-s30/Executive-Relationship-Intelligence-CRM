@@ -406,7 +406,7 @@ def get_interaction_history():
 
 
 # ============================================================
-# NEW: EXECUTIVE PROFILE DATA RETRIEVAL
+# EXECUTIVE PROFILE DATA RETRIEVAL
 # ============================================================
 
 def get_executive_profile_data(executive_id):
@@ -751,6 +751,7 @@ with st.sidebar:
         [
             "Dashboard",
             "Executives",
+            "Executive Profile",
             "Organizations",
             "Interactions",
             "Relationships",
@@ -1296,6 +1297,297 @@ elif page == "Executives":
             "No executives match your search. Clear the search field "
             "to select a profile for deletion."
         )
+
+
+# ============================================================
+# EXECUTIVE PROFILE PAGE
+# ============================================================
+
+elif page == "Executive Profile":
+
+    page_header(
+        "EXECUTIVE PROFILE INTELLIGENCE",
+        "Explore professional backgrounds, relationship history, "
+        "research interactions, and leadership opportunity matches.",
+        "08"
+    )
+
+    executives = get_executives()
+
+    if not executives:
+        st.warning(
+            "No executive profiles are available. Register an executive first."
+        )
+
+    else:
+        executive_options = executive_labels(executives)
+
+        selected_label = st.selectbox(
+            "SELECT EXECUTIVE PROFILE",
+            list(executive_options.keys()),
+            key="detailed_profile_selection"
+        )
+
+        selected_executive = executive_options[selected_label]
+        executive_id = selected_executive["executive_id"]
+
+        profile_data = get_executive_profile_data(executive_id)
+
+        if not profile_data:
+            st.error("The selected executive profile could not be found.")
+
+        else:
+            executive = profile_data["executive"]
+            interactions = profile_data["interactions"]
+            relationship = profile_data["relationship"]
+            opportunities = profile_data["opportunities"]
+
+            # ------------------------------------------------
+            # PROFESSIONAL IDENTITY
+            # ------------------------------------------------
+
+            st.divider()
+            st.markdown("## 👤 PROFESSIONAL IDENTITY")
+            st.markdown(f"### {executive['full_name']}")
+
+            st.markdown(
+                f"**{executive.get('current_title') or 'Title not provided'}**"
+            )
+
+            st.caption(
+                executive.get("organization_name") or "Organization not provided"
+            )
+
+            identity_col1, identity_col2, identity_col3 = st.columns(3)
+
+            identity_col1.metric(
+                "YEARS OF EXPERIENCE",
+                executive.get("years_experience") or 0
+            )
+
+            identity_col2.metric(
+                "LOCATION",
+                executive.get("location") or "Not provided"
+            )
+
+            identity_col3.metric(
+                "INDUSTRY",
+                executive.get("industry") or "Not provided"
+            )
+
+            st.divider()
+
+            # ------------------------------------------------
+            # PROFESSIONAL BACKGROUND
+            # ------------------------------------------------
+
+            st.markdown("## 🧠 PROFESSIONAL BACKGROUND")
+
+            st.write(
+                executive.get("professional_summary")
+                or "No professional summary has been recorded."
+            )
+
+            profile_col1, profile_col2 = st.columns(2)
+
+            with profile_col1:
+                st.markdown("**ORGANIZATION DETAILS**")
+
+                st.write(
+                    "Organization: "
+                    + str(executive.get("organization_name") or "Not provided")
+                )
+
+                st.write(
+                    "Industry: "
+                    + str(executive.get("industry") or "Not provided")
+                )
+
+                st.write(
+                    "Headquarters: "
+                    + str(executive.get("headquarters") or "Not provided")
+                )
+
+            with profile_col2:
+                st.markdown("**PROFESSIONAL LINKS**")
+
+                linkedin_url = executive.get("linkedin_url")
+                organization_website = executive.get("website")
+
+                if linkedin_url:
+                    st.markdown(f"[Open LinkedIn profile]({linkedin_url})")
+                else:
+                    st.write("LinkedIn profile: Not provided")
+
+                if organization_website:
+                    st.markdown(
+                        f"[Open organization website]({organization_website})"
+                    )
+                else:
+                    st.write("Organization website: Not provided")
+
+            st.divider()
+
+            # ------------------------------------------------
+            # RELATIONSHIP INTELLIGENCE
+            # ------------------------------------------------
+
+            st.markdown("## 💜 RELATIONSHIP INTELLIGENCE")
+
+            if relationship:
+
+                relationship_col1, relationship_col2, relationship_col3 = st.columns(3)
+
+                relationship_col1.metric(
+                    "RELATIONSHIP STRENGTH",
+                    f"{relationship.get('relationship_strength') or 0}/100"
+                )
+
+                relationship_col2.metric(
+                    "RELATIONSHIP STATUS",
+                    relationship.get("relationship_status") or "New"
+                )
+
+                relationship_col3.metric(
+                    "TOTAL INTERACTIONS",
+                    len(interactions)
+                )
+
+                st.write(
+                    "**Last contact:** "
+                    + str(relationship.get("last_contact_date") or "Not recorded")
+                )
+
+                researcher_notes = relationship.get("researcher_notes")
+
+                if researcher_notes:
+                    st.markdown("**Researcher notes**")
+                    st.write(researcher_notes)
+
+            else:
+                st.info(
+                    "No relationship record exists for this executive yet."
+                )
+
+                if st.button(
+                    "CALCULATE RELATIONSHIP STRENGTH",
+                    key=f"profile_refresh_relationship_{executive_id}"
+                ):
+                    score, status = refresh_relationship(executive_id)
+
+                    st.success(
+                        f"Relationship updated: {score}/100 — {status}"
+                    )
+
+                    st.rerun()
+
+            st.caption(
+                "Relationship strength is a heuristic based on recorded "
+                "interactions. It does not indicate willingness to change jobs."
+            )
+
+            st.divider()
+
+            # ------------------------------------------------
+            # INTERACTION HISTORY
+            # ------------------------------------------------
+
+            st.markdown("## 📡 INTERACTION HISTORY")
+
+            if interactions:
+
+                st.caption(
+                    f"{len(interactions)} recorded professional interactions"
+                )
+
+                for interaction in interactions:
+
+                    interaction_type = (
+                        interaction.get("interaction_type") or "Interaction"
+                    )
+
+                    interaction_date = (
+                        interaction.get("interaction_date") or "Date unavailable"
+                    )
+
+                    with st.expander(
+                        f"{interaction_date}  |  {interaction_type}"
+                    ):
+
+                        st.markdown("**Interaction notes**")
+
+                        st.write(
+                            interaction.get("notes") or "No notes recorded."
+                        )
+
+                        st.write(
+                            "**Next follow-up:** "
+                            + str(
+                                interaction.get("next_followup_date")
+                                or "Not scheduled"
+                            )
+                        )
+
+                        st.caption(
+                            f"Interaction record ID: "
+                            f"{interaction.get('interaction_id')}"
+                        )
+
+            else:
+                st.info(
+                    "No interactions have been recorded for this executive."
+                )
+
+            st.divider()
+
+            # ------------------------------------------------
+            # LEADERSHIP OPPORTUNITY MATCHES
+            # ------------------------------------------------
+
+            st.markdown("## 🎯 LEADERSHIP OPPORTUNITY MATCHES")
+
+            if opportunities:
+
+                st.caption(
+                    f"{len(opportunities)} linked leadership opportunities"
+                )
+
+                show_dataframe(opportunities)
+
+            else:
+                st.info(
+                    "This executive is not currently linked to any leadership opportunities."
+                )
+
+            st.divider()
+
+            # ------------------------------------------------
+            # PROFILE INTELLIGENCE SUMMARY
+            # ------------------------------------------------
+
+            st.markdown("## ⚡ PROFILE INTELLIGENCE SUMMARY")
+
+            summary_col1, summary_col2, summary_col3 = st.columns(3)
+
+            summary_col1.metric(
+                "RECORDED INTERACTIONS",
+                len(interactions)
+            )
+
+            summary_col2.metric(
+                "OPPORTUNITY MATCHES",
+                len(opportunities)
+            )
+
+            summary_col3.metric(
+                "PROFILE ID",
+                executive_id
+            )
+
+            st.success(
+                "Executive profile loaded successfully. "
+                "The displayed information comes from records stored in your CRM."
+            )
 
 
 # ============================================================
