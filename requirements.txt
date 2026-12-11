@@ -3,3 +3,4 @@ pandas
 plotly
 openai
 psycopg[binary]
+psycopg[binary]>=3.2
