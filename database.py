@@ -33,25 +33,26 @@ PRIMARY_KEYS = {
 
 
 # ============================================================
-# SECRET MANAGEMENT
+# NEON CONNECTION SETTINGS
 # ============================================================
 
 def get_database_url():
     """
-    Read the Supabase PostgreSQL connection string.
+    Read the Neon PostgreSQL connection string.
 
     Priority:
     1. Environment variable
-    2. Streamlit Community Cloud secrets
+    2. Streamlit Cloud Secrets
 
-    When tests override DATABASE_PATH, SQLite is used.
+    SQLite is reserved for isolated tests that override
+    DATABASE_PATH. The deployed application requires Neon.
     """
 
-    # Preserve isolated SQLite databases used by unit tests.
+    # Isolated SQLite database used by tests.
     if DATABASE_PATH != _DEFAULT_DATABASE_PATH:
         return None
 
-    database_url = os.getenv("SUPABASE_DB_URL")
+    database_url = os.getenv("NEON_DATABASE_URL")
 
     if database_url:
         return database_url.strip()
@@ -59,7 +60,7 @@ def get_database_url():
     try:
         import streamlit as st
 
-        database_url = st.secrets.get("SUPABASE_DB_URL")
+        database_url = st.secrets.get("NEON_DATABASE_URL")
 
         if database_url:
             return str(database_url).strip()
@@ -76,12 +77,10 @@ def get_database_url():
 
 class HybridRow(dict):
     """
-    Dictionary row that supports both:
+    Supports both dictionary and positional row access:
 
         row["column_name"]
         row[0]
-
-    This preserves compatibility with existing CRM modules.
     """
 
     def __getitem__(self, key):
@@ -92,8 +91,6 @@ class HybridRow(dict):
 
 
 def convert_row(row):
-    """Convert PostgreSQL dictionary rows into HybridRow objects."""
-
     if row is None:
         return None
 
@@ -111,15 +108,6 @@ _PENDING_NOT_FETCHED = object()
 
 
 class PostgresCursorAdapter:
-    """
-    Compatibility adapter for psycopg cursors.
-
-    Supports:
-    - fetchone()
-    - fetchall()
-    - rowcount
-    - lastrowid
-    """
 
     def __init__(self, cursor, lastrowid_column=None):
         self.cursor = cursor
@@ -128,10 +116,6 @@ class PostgresCursorAdapter:
 
     @property
     def lastrowid(self):
-        """
-        PostgreSQL uses RETURNING instead of SQLite lastrowid.
-        The connection adapter adds RETURNING to supported inserts.
-        """
 
         if not self.lastrowid_column:
             return None
@@ -149,6 +133,7 @@ class PostgresCursorAdapter:
         return self.cursor.rowcount
 
     def fetchone(self):
+
         if self.pending_row is not _PENDING_NOT_FETCHED:
             row = self.pending_row
             self.pending_row = _PENDING_NOT_FETCHED
@@ -157,9 +142,11 @@ class PostgresCursorAdapter:
         return convert_row(self.cursor.fetchone())
 
     def fetchall(self):
+
         rows = []
 
         if self.pending_row is not _PENDING_NOT_FETCHED:
+
             if self.pending_row is not None:
                 rows.append(self.pending_row)
 
@@ -177,14 +164,22 @@ class PostgresCursorAdapter:
 
 
 # ============================================================
-# SQL COMPATIBILITY
+# SQLITE TO POSTGRESQL SQL COMPATIBILITY
 # ============================================================
 
 def adapt_sql_for_postgres(sql):
     """
-    Translate SQLite syntax currently used by the CRM
-    into equivalent PostgreSQL expressions.
+    Adapt SQLite expressions used by the CRM
+    to PostgreSQL-compatible SQL.
     """
+
+    # PostgreSQL uses BEGIN instead of BEGIN IMMEDIATE.
+    sql = re.sub(
+        r"^\s*BEGIN\s+IMMEDIATE\s*;?\s*$",
+        "BEGIN",
+        sql,
+        flags=re.IGNORECASE
+    )
 
     # julianday('now') - julianday(?)
     sql = re.sub(
@@ -203,6 +198,14 @@ def adapt_sql_for_postgres(sql):
         flags=re.IGNORECASE
     )
 
+    # DATE(column) -> CAST(column AS DATE)
+    sql = re.sub(
+        r"\bDATE\s*\(\s*([a-zA-Z_][a-zA-Z0-9_.]*)\s*\)",
+        r"CAST(\1 AS DATE)",
+        sql,
+        flags=re.IGNORECASE
+    )
+
     # strftime('%Y-%m', column) -> TO_CHAR(column, 'YYYY-MM')
     sql = re.sub(
         r"strftime\s*\(\s*'%Y-%m'\s*,\s*([^)]+)\)",
@@ -211,17 +214,20 @@ def adapt_sql_for_postgres(sql):
         flags=re.IGNORECASE
     )
 
-    # Convert SQLite parameter placeholders to psycopg placeholders.
+    # Convert SQLite placeholders to psycopg placeholders.
     sql = sql.replace("?", "%s")
 
     return sql
 
 
+# ============================================================
+# AUTOMATIC PRIMARY KEY RETURNING
+# ============================================================
+
 def add_returning_clause(sql):
     """
-    Add RETURNING for tables with a single primary key.
-
-    This reproduces the lastrowid behavior used by the CRM modules.
+    PostgreSQL uses RETURNING instead of SQLite lastrowid.
+    Add RETURNING for supported single-primary-key inserts.
     """
 
     if re.search(r"\bRETURNING\b", sql, flags=re.IGNORECASE):
@@ -238,6 +244,7 @@ def add_returning_clause(sql):
         return sql, None
 
     table_name = match.group(1).lower()
+
     primary_key = PRIMARY_KEYS.get(table_name)
 
     if not primary_key:
@@ -255,13 +262,15 @@ def add_returning_clause(sql):
 
 class PostgresConnectionAdapter:
     """
-    Provides a SQLite-like interface over psycopg 3.
+    Provides the SQLite-like execute interface
+    expected by the existing CRM application.
     """
 
     def __init__(self, connection):
         self.connection = connection
 
     def execute(self, sql, params=None):
+
         sql = adapt_sql_for_postgres(sql)
 
         sql, primary_key = add_returning_clause(sql)
@@ -292,9 +301,12 @@ class PostgresConnectionAdapter:
 
 def get_connection():
     """
-    Connect to Supabase PostgreSQL when configured.
+    Connect to Neon PostgreSQL.
 
-    Use local SQLite otherwise, including during unit tests.
+    SQLite is allowed only when DATABASE_PATH has been
+    explicitly overridden for isolated tests.
+
+    No silent empty SQLite fallback is allowed in production.
     """
 
     database_url = get_database_url()
@@ -308,11 +320,12 @@ def get_connection():
 
         except ImportError as error:
             raise RuntimeError(
-                "Psycopg is missing. Add psycopg[binary] "
-                "to requirements.txt."
+                "The PostgreSQL driver is missing. "
+                "Add psycopg[binary] to requirements.txt."
             ) from error
 
         try:
+
             connection_string = make_conninfo(
                 database_url,
                 sslmode="require"
@@ -320,7 +333,8 @@ def get_connection():
 
             postgres_connection = psycopg.connect(
                 connection_string,
-                row_factory=dict_row
+                row_factory=dict_row,
+                connect_timeout=15
             )
 
             return PostgresConnectionAdapter(
@@ -329,18 +343,27 @@ def get_connection():
 
         except Exception as error:
             raise RuntimeError(
-                "Could not connect to Supabase PostgreSQL. "
-                "Check SUPABASE_DB_URL, the database password, "
-                "and the Session Pooler connection details."
+                "Could not connect to Neon PostgreSQL. "
+                "Verify NEON_DATABASE_URL in Streamlit Cloud Secrets "
+                "and check your Neon project connection settings. "
+                f"Details: {error}"
             ) from error
 
-    # Local SQLite connection.
-    connection = sqlite3.connect(DATABASE_PATH)
+    # SQLite is limited to explicitly isolated test databases.
+    if DATABASE_PATH != _DEFAULT_DATABASE_PATH:
 
-    connection.execute("PRAGMA foreign_keys = ON")
-    connection.row_factory = sqlite3.Row
+        connection = sqlite3.connect(DATABASE_PATH)
 
-    return connection
+        connection.execute("PRAGMA foreign_keys = ON")
+        connection.row_factory = sqlite3.Row
+
+        return connection
+
+    raise RuntimeError(
+        "NEON_DATABASE_URL is missing. "
+        "Configure it in Streamlit Cloud Settings → Secrets. "
+        "The application will not silently create an empty SQLite database."
+    )
 
 
 # ============================================================
@@ -349,10 +372,10 @@ def get_connection():
 
 def initialize_database():
     """
-    Initialize local SQLite or verify existing Supabase tables.
+    Verify that all six Neon CRM tables exist.
 
-    Supabase tables are created through the Supabase SQL Editor,
-    so this function does not execute the SQLite schema on PostgreSQL.
+    Neon tables are created using the Neon SQL Editor.
+    This function never overwrites existing database records.
     """
 
     database_url = get_database_url()
@@ -362,6 +385,7 @@ def initialize_database():
         connection = get_connection()
 
         try:
+
             rows = connection.execute("""
                 SELECT table_name
                 FROM information_schema.tables
@@ -376,12 +400,12 @@ def initialize_database():
 
             if missing_tables:
                 raise RuntimeError(
-                    "Supabase database is missing these tables: "
+                    "Neon database is missing these CRM tables: "
                     + ", ".join(sorted(missing_tables))
                 )
 
             print(
-                "Supabase PostgreSQL connection verified. "
+                "Neon PostgreSQL verified. "
                 "All six CRM tables exist."
             )
 
@@ -390,55 +414,55 @@ def initialize_database():
 
         return
 
-    # Local SQLite initialization.
-    if not SCHEMA_PATH.exists():
-        raise FileNotFoundError(
-            "schema.sql was not found."
-        )
+    # SQLite initialization for isolated tests.
+    if DATABASE_PATH != _DEFAULT_DATABASE_PATH:
 
-    with open(SCHEMA_PATH, "r", encoding="utf-8") as file:
-        schema = file.read()
+        if not SCHEMA_PATH.exists():
+            raise FileNotFoundError("schema.sql was not found.")
 
-    connection = get_connection()
+        with open(SCHEMA_PATH, "r", encoding="utf-8") as file:
+            schema = file.read()
 
-    try:
-        connection.executescript(schema)
-        connection.commit()
+        connection = get_connection()
 
-        print("Local SQLite CRM database initialized successfully.")
+        try:
+            connection.executescript(schema)
+            connection.commit()
 
-    except sqlite3.Error as error:
-        print(f"Database initialization failed: {error}")
-        raise
+        finally:
+            connection.close()
 
-    finally:
-        connection.close()
+        return
+
+    raise RuntimeError(
+        "NEON_DATABASE_URL is missing. "
+        "Configure your Neon connection in Streamlit Cloud Secrets."
+    )
 
 
 # ============================================================
-# TEST DATABASE CONNECTION
+# DATABASE CONNECTION TEST
 # ============================================================
 
 def test_connection():
-    """Verify the active database connection and list its tables."""
-
-    database_url = get_database_url()
 
     connection = get_connection()
 
     try:
 
-        if database_url:
+        if isinstance(connection, PostgresConnectionAdapter):
+
             result = connection.execute("""
-                SELECT table_name AS name
+                SELECT table_name
                 FROM information_schema.tables
                 WHERE table_schema = 'public'
                 ORDER BY table_name
             """).fetchall()
 
-            print("Connected to Supabase PostgreSQL.")
+            print("Connected to Neon PostgreSQL.")
 
         else:
+
             result = connection.execute("""
                 SELECT name
                 FROM sqlite_master
@@ -446,12 +470,12 @@ def test_connection():
                 ORDER BY name
             """).fetchall()
 
-            print("Connected to local SQLite database.")
+            print("Connected to isolated SQLite test database.")
 
         print("Available tables:")
 
         for table in result:
-            print("-", table["name"])
+            print("-", list(table.values())[0] if isinstance(table, dict) else table["name"])
 
     finally:
         connection.close()
@@ -462,5 +486,6 @@ def test_connection():
 # ============================================================
 
 if __name__ == "__main__":
+
     initialize_database()
     test_connection()
