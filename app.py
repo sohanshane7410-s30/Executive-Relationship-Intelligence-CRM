@@ -277,7 +277,7 @@ hr {
 
 
 # ============================================================
-# DATABASE HELPERS
+# DATABASE INITIALIZATION
 # ============================================================
 
 try:
@@ -287,6 +287,10 @@ except Exception as error:
     st.code(str(error))
     st.stop()
 
+
+# ============================================================
+# DATABASE HELPERS
+# ============================================================
 
 def fetch_all(sql, params=()):
     connection = get_connection()
@@ -399,6 +403,93 @@ def get_interaction_history():
             ON i.executive_id = e.executive_id
         ORDER BY i.interaction_date DESC
     """)
+
+
+# ============================================================
+# SAFE EXECUTIVE DELETION ENGINE
+# ============================================================
+
+def get_executive_link_counts(executive_id):
+    return {
+        "interactions": fetch_one("""
+            SELECT COUNT(*) AS total
+            FROM interactions
+            WHERE executive_id = ?
+        """, (executive_id,))["total"],
+
+        "relationships": fetch_one("""
+            SELECT COUNT(*) AS total
+            FROM relationships
+            WHERE executive_id = ?
+        """, (executive_id,))["total"],
+
+        "opportunity_matches": fetch_one("""
+            SELECT COUNT(*) AS total
+            FROM executive_opportunities
+            WHERE executive_id = ?
+        """, (executive_id,))["total"]
+    }
+
+
+def delete_executive_safely(executive_id):
+    """
+    Delete an executive only when no linked records exist.
+
+    Uses a database transaction and rechecks linked records
+    immediately before deletion. It never deletes linked records.
+    """
+
+    connection = get_connection()
+
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+
+        interactions = connection.execute("""
+            SELECT COUNT(*) AS total
+            FROM interactions
+            WHERE executive_id = ?
+        """, (executive_id,)).fetchone()["total"]
+
+        relationships = connection.execute("""
+            SELECT COUNT(*) AS total
+            FROM relationships
+            WHERE executive_id = ?
+        """, (executive_id,)).fetchone()["total"]
+
+        opportunity_matches = connection.execute("""
+            SELECT COUNT(*) AS total
+            FROM executive_opportunities
+            WHERE executive_id = ?
+        """, (executive_id,)).fetchone()["total"]
+
+        counts = {
+            "interactions": interactions,
+            "relationships": relationships,
+            "opportunity_matches": opportunity_matches
+        }
+
+        if any(counts.values()):
+            connection.rollback()
+            return False, counts
+
+        cursor = connection.execute("""
+            DELETE FROM executives
+            WHERE executive_id = ?
+        """, (executive_id,))
+
+        if cursor.rowcount == 0:
+            connection.rollback()
+            return False, counts
+
+        connection.commit()
+        return True, counts
+
+    except Exception:
+        connection.rollback()
+        raise
+
+    finally:
+        connection.close()
 
 
 # ============================================================
@@ -859,7 +950,6 @@ elif page == "Executives":
         st.info("Register an executive before using the profile editor.")
 
     else:
-        # The editor uses the currently visible search results.
         if visible_executives:
             edit_options = executive_labels(visible_executives)
 
@@ -894,9 +984,7 @@ elif page == "Executives":
                     existing_org_name
                 )
 
-                with st.form(
-                    f"edit_executive_form_{selected_id}"
-                ):
+                with st.form(f"edit_executive_form_{selected_id}"):
 
                     edit_col1, edit_col2 = st.columns(2)
 
@@ -966,12 +1054,8 @@ elif page == "Executives":
                             st.error("Executive name is required.")
 
                         else:
-                            edited_organization_id = org_map.get(
-                                edited_org
-                            )
+                            edited_organization_id = org_map.get(edited_org)
 
-                            # Preserve the existing organization ID if
-                            # its name is not in the current organization map.
                             if (
                                 edited_org == existing_org_name
                                 and edited_org not in org_map
@@ -1016,6 +1100,132 @@ elif page == "Executives":
                 "No executives match your search. Clear the search field "
                 "to select a profile for editing."
             )
+
+    # ========================================================
+    # SAFE EXECUTIVE DELETION
+    # ========================================================
+
+    st.divider()
+    section_title("Delete executive profile")
+
+    st.warning(
+        "Safety protection: an executive cannot be deleted while "
+        "interactions, relationship records, or opportunity matches "
+        "are linked to the profile."
+    )
+
+    if not all_executives:
+        st.info("There are no executive profiles available to delete.")
+
+    elif visible_executives:
+
+        delete_options = executive_labels(visible_executives)
+
+        selected_delete_label = st.selectbox(
+            "Select an executive profile to inspect for deletion",
+            list(delete_options.keys()),
+            key="delete_executive_selection"
+        )
+
+        selected_delete_executive = delete_options[selected_delete_label]
+        delete_executive_id = selected_delete_executive["executive_id"]
+
+        st.markdown("#### Linked-record inspection")
+
+        link_counts = get_executive_link_counts(delete_executive_id)
+
+        count_col1, count_col2, count_col3 = st.columns(3)
+
+        count_col1.metric(
+            "INTERACTIONS",
+            link_counts["interactions"]
+        )
+
+        count_col2.metric(
+            "RELATIONSHIP RECORDS",
+            link_counts["relationships"]
+        )
+
+        count_col3.metric(
+            "OPPORTUNITY MATCHES",
+            link_counts["opportunity_matches"]
+        )
+
+        has_linked_records = any(link_counts.values())
+
+        if has_linked_records:
+
+            st.error(
+                "DELETION BLOCKED — This executive has linked records. "
+                "The CRM will not delete this profile or any associated data."
+            )
+
+            st.info(
+                "To protect your research history, first review the linked "
+                "records. This deletion operation will not remove them."
+            )
+
+        else:
+
+            st.success(
+                "No linked records were found. This profile is eligible "
+                "for deletion."
+            )
+
+            confirm_delete = st.checkbox(
+                f"I understand that I am deleting the executive profile "
+                f"'{selected_delete_executive['full_name']}' "
+                f"(ID: {delete_executive_id}).",
+                key=f"confirm_delete_executive_{delete_executive_id}"
+            )
+
+            if st.button(
+                "DELETE EXECUTIVE PROFILE",
+                key=f"delete_executive_button_{delete_executive_id}",
+                use_container_width=True,
+                type="primary"
+            ):
+
+                if not confirm_delete:
+                    st.error(
+                        "Please tick the confirmation checkbox before deleting."
+                    )
+
+                else:
+                    try:
+                        deleted, final_counts = delete_executive_safely(
+                            delete_executive_id
+                        )
+
+                        if deleted:
+                            st.success(
+                                "Executive profile successfully deleted. "
+                                "No linked records were deleted."
+                            )
+
+                            st.rerun()
+
+                        else:
+                            st.error(
+                                "Deletion was blocked because linked records "
+                                "were detected during the final database check."
+                            )
+
+                            st.write("Updated linked-record counts:")
+                            st.json(final_counts)
+
+                    except Exception as error:
+                        st.error(
+                            "The executive profile could not be deleted. "
+                            "The database transaction was rolled back."
+                        )
+                        st.code(str(error))
+
+    else:
+        st.warning(
+            "No executives match your search. Clear the search field "
+            "to select a profile for deletion."
+        )
 
 
 # ============================================================
@@ -1130,9 +1340,7 @@ elif page == "Interactions":
                     height=130
                 )
 
-                add_followup = st.checkbox(
-                    "Schedule a follow-up"
-                )
+                add_followup = st.checkbox("Schedule a follow-up")
 
                 followup_date = None
 
@@ -1300,6 +1508,7 @@ elif page == "Opportunities":
 
             with col1:
                 industry = st.text_input("Industry")
+
             with col2:
                 seniority_level = st.selectbox(
                     "Seniority level",
