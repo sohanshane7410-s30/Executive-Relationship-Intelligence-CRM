@@ -38,7 +38,6 @@ st.markdown("""
     --white: #F7FAFF;
 }
 
-/* MAIN APP */
 .stApp {
     background:
         radial-gradient(circle at 8% 3%, rgba(0,229,255,0.13), transparent 30%),
@@ -58,7 +57,6 @@ st.markdown("""
     max-width: 1500px;
 }
 
-/* TEXT VISIBILITY */
 h1, h2, h3, h4, h5, h6,
 [data-testid="stMarkdownContainer"] h1,
 [data-testid="stMarkdownContainer"] h2,
@@ -80,7 +78,6 @@ p, label, li, span, div {
     color: #C1CEE5 !important;
 }
 
-/* HERO HEADER */
 .hero {
     padding: 28px 30px;
     margin-bottom: 25px;
@@ -131,7 +128,6 @@ p, label, li, span, div {
     margin-bottom: 12px;
 }
 
-/* SIDEBAR */
 section[data-testid="stSidebar"] {
     background:
         radial-gradient(circle at top, rgba(0,229,255,0.11), transparent 35%),
@@ -164,7 +160,6 @@ section[data-testid="stSidebar"] [role="radiogroup"] label:hover {
     background: rgba(0,229,255,0.10);
 }
 
-/* METRICS */
 [data-testid="stMetric"] {
     background: linear-gradient(145deg, #111D39, #17112F);
     border: 1px solid rgba(0,229,255,0.35);
@@ -184,7 +179,6 @@ section[data-testid="stSidebar"] [role="radiogroup"] label:hover {
     text-shadow: 0 0 13px rgba(0,229,255,0.30);
 }
 
-/* BUTTONS */
 div.stButton > button,
 div.stFormSubmitButton > button {
     background: linear-gradient(95deg, #075DCE, #7134C9) !important;
@@ -205,7 +199,6 @@ div.stFormSubmitButton > button:hover {
     box-shadow: 0 0 22px rgba(0,229,255,0.38);
 }
 
-/* INPUTS */
 div[data-baseweb="input"],
 div[data-baseweb="select"],
 div[data-baseweb="textarea"] {
@@ -223,7 +216,6 @@ div[data-baseweb="select"] * {
     color: #FFFFFF !important;
 }
 
-/* FORMS */
 div[data-testid="stForm"] {
     background: rgba(13,22,45,0.92);
     border: 1px solid rgba(168,85,247,0.40);
@@ -232,7 +224,6 @@ div[data-testid="stForm"] {
     box-shadow: 0 0 20px rgba(168,85,247,0.07);
 }
 
-/* EXPANDERS */
 div[data-testid="stExpander"] {
     background: rgba(14,23,46,0.82);
     border: 1px solid rgba(0,229,255,0.25);
@@ -244,13 +235,11 @@ div[data-testid="stExpander"] {
     font-weight: 700 !important;
 }
 
-/* DATA TABLE */
 [data-testid="stDataFrame"] {
     border: 1px solid rgba(0,229,255,0.30);
     border-radius: 12px;
 }
 
-/* TABS */
 button[data-baseweb="tab"] {
     color: #C9D7EF !important;
     font-weight: 700 !important;
@@ -261,23 +250,19 @@ button[data-baseweb="tab"][aria-selected="true"] {
     border-bottom-color: #00E5FF !important;
 }
 
-/* ALERTS */
 [data-testid="stAlert"] {
     border-radius: 12px;
 }
 
-/* DIVIDERS */
 hr {
     border-color: rgba(0,229,255,0.25) !important;
 }
 
-/* CHECKBOXES AND RADIO */
 [data-testid="stCheckbox"] label,
 [data-testid="stRadio"] label {
     color: #E6F0FF !important;
 }
 
-/* FOOTER */
 .cyber-footer {
     text-align: center;
     color: #8193B5;
@@ -287,7 +272,6 @@ hr {
     border-top: 1px solid rgba(0,229,255,0.18);
     margin-top: 30px;
 }
-
 </style>
 """, unsafe_allow_html=True)
 
@@ -845,21 +829,193 @@ elif page == "Executives":
     section_title("Executive talent database")
 
     search = st.text_input(
-        "Search by executive name, title, organization, or industry"
+        "Search by executive name, title, organization, or industry",
+        key="executive_search"
     )
 
-    executives = get_executives()
+    all_executives = get_executives()
+
+    visible_executives = all_executives
 
     if search.strip():
         keyword = search.lower().strip()
-        executives = [
-            item for item in executives
+        visible_executives = [
+            item for item in all_executives
             if keyword in " ".join(
                 str(value or "") for value in item.values()
             ).lower()
         ]
 
-    show_dataframe(executives)
+    show_dataframe(visible_executives)
+
+    # ========================================================
+    # EDIT EXISTING EXECUTIVE PROFILE
+    # ========================================================
+
+    st.divider()
+    section_title("Edit executive profile")
+
+    if not all_executives:
+        st.info("Register an executive before using the profile editor.")
+
+    else:
+        # The editor uses the currently visible search results.
+        if visible_executives:
+            edit_options = executive_labels(visible_executives)
+
+            selected_edit_label = st.selectbox(
+                "Select an executive profile to edit",
+                list(edit_options.keys()),
+                key="edit_executive_selection"
+            )
+
+            selected_edit_executive = edit_options[selected_edit_label]
+            selected_id = selected_edit_executive["executive_id"]
+
+            with st.expander("OPEN EXECUTIVE PROFILE EDITOR", expanded=True):
+
+                st.caption(
+                    f"Editing executive record ID: {selected_id}"
+                )
+
+                existing_org_name = (
+                    selected_edit_executive.get("organization_name") or
+                    "Not specified"
+                )
+
+                organization_choices = (
+                    ["Not specified"] + list(org_map.keys())
+                )
+
+                if existing_org_name not in organization_choices:
+                    organization_choices.append(existing_org_name)
+
+                selected_org_index = organization_choices.index(
+                    existing_org_name
+                )
+
+                with st.form(
+                    f"edit_executive_form_{selected_id}"
+                ):
+
+                    edit_col1, edit_col2 = st.columns(2)
+
+                    with edit_col1:
+                        edited_name = st.text_input(
+                            "Full name",
+                            value=selected_edit_executive.get("full_name") or "",
+                            key=f"edit_name_{selected_id}"
+                        )
+
+                        edited_title = st.text_input(
+                            "Current title",
+                            value=selected_edit_executive.get("current_title") or "",
+                            key=f"edit_title_{selected_id}"
+                        )
+
+                        edited_location = st.text_input(
+                            "Location",
+                            value=selected_edit_executive.get("location") or "",
+                            key=f"edit_location_{selected_id}"
+                        )
+
+                    with edit_col2:
+                        edited_org = st.selectbox(
+                            "Organization",
+                            organization_choices,
+                            index=selected_org_index,
+                            key=f"edit_org_{selected_id}"
+                        )
+
+                        existing_experience = (
+                            selected_edit_executive.get("years_experience") or 0
+                        )
+
+                        edited_experience = st.number_input(
+                            "Years of experience",
+                            min_value=0,
+                            max_value=70,
+                            value=min(max(int(existing_experience), 0), 70),
+                            key=f"edit_experience_{selected_id}"
+                        )
+
+                        edited_linkedin = st.text_input(
+                            "LinkedIn profile URL",
+                            value=selected_edit_executive.get("linkedin_url") or "",
+                            key=f"edit_linkedin_{selected_id}"
+                        )
+
+                    edited_summary = st.text_area(
+                        "Professional summary, expertise, and documented achievements",
+                        value=(
+                            selected_edit_executive.get("professional_summary")
+                            or ""
+                        ),
+                        height=150,
+                        key=f"edit_summary_{selected_id}"
+                    )
+
+                    save_changes = st.form_submit_button(
+                        "SAVE PROFILE CHANGES",
+                        use_container_width=True
+                    )
+
+                    if save_changes:
+
+                        if not edited_name.strip():
+                            st.error("Executive name is required.")
+
+                        else:
+                            edited_organization_id = org_map.get(
+                                edited_org
+                            )
+
+                            # Preserve the existing organization ID if
+                            # its name is not in the current organization map.
+                            if (
+                                edited_org == existing_org_name
+                                and edited_org not in org_map
+                            ):
+                                edited_organization_id = (
+                                    selected_edit_executive.get(
+                                        "organization_id"
+                                    )
+                                )
+
+                            execute_query("""
+                                UPDATE executives
+                                SET
+                                    full_name = ?,
+                                    current_title = ?,
+                                    organization_id = ?,
+                                    location = ?,
+                                    years_experience = ?,
+                                    professional_summary = ?,
+                                    linkedin_url = ?
+                                WHERE executive_id = ?
+                            """, (
+                                edited_name.strip(),
+                                edited_title.strip() or None,
+                                edited_organization_id,
+                                edited_location.strip() or None,
+                                int(edited_experience),
+                                edited_summary.strip() or None,
+                                edited_linkedin.strip() or None,
+                                selected_id
+                            ))
+
+                            st.success(
+                                f"Executive profile updated successfully: "
+                                f"{edited_name.strip()}."
+                            )
+
+                            st.rerun()
+
+        else:
+            st.warning(
+                "No executives match your search. Clear the search field "
+                "to select a profile for editing."
+            )
 
 
 # ============================================================
@@ -1479,8 +1635,8 @@ elif page == "AI Research Assistant":
 
             except Exception as error:
                 st.error(
-                    "Report generation failed. Check your OpenAI API key "
-                    "in Streamlit secrets and verify your API access."
+                    "Report generation failed. Check your AI research "
+                    "configuration and verify that the required service is available."
                 )
                 st.caption(str(error))
 
@@ -1495,8 +1651,8 @@ elif page == "AI Research Assistant":
 
             except Exception as error:
                 st.error(
-                    "Question generation failed. Check your OpenAI API key "
-                    "in Streamlit secrets and verify your API access."
+                    "Question generation failed. Check your AI research "
+                    "configuration and verify that the required service is available."
                 )
                 st.caption(str(error))
 
