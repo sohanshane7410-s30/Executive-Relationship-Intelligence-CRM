@@ -406,6 +406,76 @@ def get_interaction_history():
 
 
 # ============================================================
+# NEW: EXECUTIVE PROFILE DATA RETRIEVAL
+# ============================================================
+
+def get_executive_profile_data(executive_id):
+
+    executive = fetch_one("""
+        SELECT
+            e.*,
+            o.organization_name,
+            o.industry,
+            o.headquarters,
+            o.website
+        FROM executives e
+        LEFT JOIN organizations o
+            ON e.organization_id = o.organization_id
+        WHERE e.executive_id = ?
+    """, (executive_id,))
+
+    if not executive:
+        return None
+
+    interactions = fetch_all("""
+        SELECT
+            interaction_id,
+            interaction_type,
+            interaction_date,
+            notes,
+            next_followup_date
+        FROM interactions
+        WHERE executive_id = ?
+        ORDER BY interaction_date DESC, interaction_id DESC
+    """, (executive_id,))
+
+    relationship = fetch_one("""
+        SELECT
+            relationship_strength,
+            relationship_status,
+            last_contact_date,
+            researcher_notes
+        FROM relationships
+        WHERE executive_id = ?
+    """, (executive_id,))
+
+    opportunities = fetch_all("""
+        SELECT
+            op.opportunity_id,
+            op.role_title,
+            op.status AS opportunity_status,
+            op.industry AS opportunity_industry,
+            org.organization_name,
+            eo.match_score,
+            eo.match_status
+        FROM executive_opportunities eo
+        JOIN opportunities op
+            ON eo.opportunity_id = op.opportunity_id
+        LEFT JOIN organizations org
+            ON op.organization_id = org.organization_id
+        WHERE eo.executive_id = ?
+        ORDER BY eo.match_score DESC
+    """, (executive_id,))
+
+    return {
+        "executive": executive,
+        "interactions": interactions,
+        "relationship": relationship,
+        "opportunities": opportunities
+    }
+
+
+# ============================================================
 # SAFE EXECUTIVE DELETION ENGINE
 # ============================================================
 
